@@ -1,3 +1,8 @@
+try:
+    from .canversie_valutara import ValutaConvert
+except ImportError:
+    from canversie_valutara import ValutaConvert
+
 from convert import (
     LungimeConvert, MasaConvert, TemperaturaConvert,
     VolumConvert, TimpConvert, VitezaConvert
@@ -17,6 +22,7 @@ def conversii_in_lot(lista_conversii):
         "volum": VolumConvert(),
         "timp": TimpConvert(),
         "viteza": VitezaConvert(),
+        "valuta": ValutaConvert(actualizeaza_automat=False),
     }
 
     rezultate = []
