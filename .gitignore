@@ -218,3 +218,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Istoricul local al conversiilor (generat de aplicatie)
+src/istoric.json
+
+# Setarile PyCharm (specifice fiecarui calculator)
+.idea/
