@@ -82,6 +82,12 @@ class TemperaturaConvert(Convert):
         elif din_val == "F":
             celsius=(val_float -32.0) *5.0 / 9.0
 
+        #nu exista temperaturi sub zero absolut (0 K = -273.15 C = -459.67 F)
+        #toleranta 1e-9 ca sa acceptam exact -459.67 F (din cauza erorilor de rotunjire)
+        if celsius < -273.15 - 1e-9:
+            minim = {"C": "-273.15 C", "K": "0 K", "F": "-459.67 F"}[din_val]
+            raise ValueError(f"Temperatura nu poate fi sub zero absolut ({minim}).")
+
         #acum dam rezultatul cerut
         if(in_val == "C"):
             return round(celsius,2)
