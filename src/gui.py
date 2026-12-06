@@ -7,6 +7,7 @@ CATEGORII cu un obiect convertor care are `unitati_valide` si `converteste()`.
 """
 import math
 import threading
+import tkinter
 from datetime import datetime
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
@@ -29,20 +30,35 @@ ctk.set_default_color_theme(str(DIR / "gui_theme.json"))
 
 # ---------------------------------------------------------------- culori
 # fiecare culoare este (mod luminos, mod intunecat)
-BG = ("#f3f4f8", "#0e1016")
-SIDEBAR = ("#ffffff", "#141720")
-CARD = ("#ffffff", "#1a1e28")
-FIELD = ("#f1f3f8", "#232837")
-FIELD_HOVER = ("#e6e9f2", "#2b3142")
-BORDER = ("#e3e6ee", "#2a3040")
-ACCENT = ("#4f6bed", "#7c93ff")
-ACCENT_HOVER = ("#3f59d6", "#93a6ff")
-ACCENT_SOFT = ("#e8ecff", "#232a47")
-ON_ACCENT = ("#ffffff", "#0b0e18")
-TEXT = ("#161a23", "#e7e9f0")
-MUTED = ("#6b7280", "#8a92a6")
-ERROR = ("#d64545", "#ff7b7b")
-SUCCESS = ("#1f9d55", "#4ade80")
+# Tema "Cozy": bej foarte deschis (aproape alb cald), accent turcoaz, burgundiu pentru
+# erori si "Sterge tot"; modul intunecat e gri-carbune cald. Contrast text >= 4.5:1.
+BG = ("#f8f4ee", "#171514")
+SIDEBAR = ("#fdfbf8", "#1d1b19")
+CARD = ("#ffffff", "#232020")
+FIELD = ("#f3eee7", "#2c2826")
+FIELD_HOVER = ("#ebe5db", "#35302d")
+BORDER = ("#e9e2d8", "#38322e")
+ACCENT = ("#0c7472", "#4fd1c5")
+ACCENT_HOVER = ("#095c5b", "#7ee0d6")
+ACCENT_SOFT = ("#e3f2ee", "#1d3533")
+ON_ACCENT = ("#ffffff", "#10201e")
+TEXT = ("#26221f", "#f2eee9")
+MUTED = ("#675e57", "#b0a79e")
+ERROR = ("#8c1c3a", "#e8899d")
+SUCCESS = ("#2f6f3a", "#9ccc8b")
+SINA_COMUTATOR = ("#e3dbd0", "#4a423c")  # sina comutatorului "Mod intunecat" cand e oprit
+
+
+def potriveste_tema_ctk():
+    """Widget-urile care nu primesc culori explicit (bara de derulare a istoricului, comutatorul)
+    le iau din gui_theme.json (gri rece). Le potrivim cu paleta de mai sus."""
+    tema = ctk.ThemeManager.theme
+    tema["CTkScrollbar"]["button_color"] = BORDER
+    tema["CTkScrollbar"]["button_hover_color"] = MUTED
+    tema["CTkSwitch"]["fg_color"] = SINA_COMUTATOR
+    # butonul: gri cald in modul luminos, deschis in cel intunecat, ca sa se vada pe sina
+    tema["CTkSwitch"]["button_color"] = MUTED[0], TEXT[1]
+    tema["CTkSwitch"]["button_hover_color"] = TEXT[0], "#ffffff"
 
 # ---------------------------------------------------------------- categorii
 # unitati: cod (cum il asteapta convert.py) -> (nume afisat, simbol)
@@ -68,6 +84,18 @@ NUME_VALUTE = {
     "CAD": ("Dolar canadian", "CAD"), "AUD": ("Dolar australian", "AUD"), "JPY": ("Yen japonez", "JPY"),
 }
 CATEGORII = {
+    "Curs valutar": {
+        "badge": "€",
+        # Pornim din cache-ul local (instant); cursul la zi se descarca in fundal la pornire.
+        "convertor": ValutaConvert(actualizeaza_automat=False),
+        "descriere": "Conversie la cursul curent, prin API",
+        "implicit": ("EUR", "RON"),
+        "unitati": NUME_VALUTE,
+        "primele": ValutaConvert.VALUTE_POPULARE,
+        "grila": ValutaConvert.VALUTE_POPULARE,
+        "zecimale": 2,
+        "zecimale_fixe": 2,  # sumele de bani se afiseaza mereu cu 2 zecimale (534.90 RON)
+    },
     "Temperatură": {
         "badge": "°C",
         "convertor": TemperaturaConvert(),
@@ -96,18 +124,6 @@ CATEGORII = {
             "g": ("Gram", "g"), "dag": ("Decagram", "dag"), "hg": ("Hectogram", "hg"),
             "kg": ("Kilogram", "kg"), "t": ("Tonă", "t"), "lb": ("Livră", "lb"), "oz": ("Uncie", "oz"),
         },
-    },
-    "Curs valutar": {
-        "badge": "€",
-        # Pornim din cache-ul local (instant); cursul la zi se descarca in fundal la pornire.
-        "convertor": ValutaConvert(actualizeaza_automat=False),
-        "descriere": "Conversie la cursul curent, prin API",
-        "implicit": ("EUR", "RON"),
-        "unitati": NUME_VALUTE,
-        "primele": ValutaConvert.VALUTE_POPULARE,
-        "grila": ValutaConvert.VALUTE_POPULARE,
-        "zecimale": 2,
-        "zecimale_fixe": 2,  # sumele de bani se afiseaza mereu cu 2 zecimale (534.90 RON)
     },
     "Volum": {
         "badge": "L",
@@ -183,6 +199,7 @@ def normalizeaza(text):
 
 class ConverterGUI(ctk.CTk):
     def __init__(self):
+        potriveste_tema_ctk()
         super().__init__(fg_color=BG)
         self.title("Convertor de unități")
         # continutul care nu incape se poate derula, deci fereastra poate fi mai mica
@@ -216,10 +233,13 @@ class ConverterGUI(ctk.CTk):
 
         self.bind("<Return>", lambda e: self.salveaza_in_istoric())
         self.bind("<KP_Enter>", lambda e: self.salveaza_in_istoric())
-        self.bind("<Escape>", lambda e: self.var_valoare.set(""))
+        # Esc inchide lista de unitati, daca e deschisa; altfel goleste valoarea
+        self.bind("<Escape>", lambda e: self._inchide_lista() or self.var_valoare.set(""))
         self.bind("<Configure>", self._la_redimensionare)
+        # la fiecare schimbare luminos/intunecat (vezi _recoloreaza_fundaluri)
+        ctk.AppearanceModeTracker.add(self._recoloreaza_fundaluri, self)
 
-        self.selecteaza_categoria("Temperatură")
+        self.selecteaza_categoria(next(iter(CATEGORII)))  # prima din lista (Curs valutar)
         self.actualizeaza_cursul()  # cursul valutar la zi se descarca in fundal
 
     def _dimensiune_si_centrare(self, latime, inaltime):
@@ -334,6 +354,21 @@ class ConverterGUI(ctk.CTk):
 
     def _schimba_tema(self):
         ctk.set_appearance_mode("Dark" if self.switch_tema.get() else "Light")
+
+    def _recoloreaza_fundaluri(self, _mod=None):
+        """Bug customtkinter: fiecare widget are dedesubt un cadru Tk a carui culoare se seteaza
+        doar la creare. Dupa trecerea in modul intunecat ramane deschis la culoare si se vede
+        o clipa cand un widget se mareste (ex. titlul "Curs valutar" -> "Temperatura").
+        Aici il recoloram la fiecare schimbare de mod (din comutator sau din Windows)."""
+        de_vizitat = [self]
+        while de_vizitat:
+            widget = de_vizitat.pop()
+            de_vizitat.extend(widget.winfo_children())
+            if isinstance(widget, ctk.CTkBaseClass):
+                try:
+                    tkinter.Frame.configure(widget, bg=widget._apply_appearance_mode(widget._bg_color))
+                except (tkinter.TclError, AttributeError):
+                    pass
 
     # ============================================================ continut
     def _construieste_continut(self):
@@ -521,7 +556,122 @@ class ConverterGUI(ctk.CTk):
                                   text_color=TEXT, font=self.f_bold, dropdown_font=self.f_normal,
                                   dynamic_resizing=False, command=lambda _: self.recalculeaza())
         self._sageata_meniu(meniu)
+        # lista implicita e un meniu nativ Windows (colturi drepte, culori gri); o inlocuim cu a noastra
+        meniu._open_dropdown_menu = lambda: self._deschide_lista(meniu)
         return meniu
+
+    # ------------------------------------------------------------ lista meniurilor de unitati
+    # O fereastra fara bara de titlu, cu un cadru rotunjit in culorile aplicatiei. Colturile
+    # rotunjite merg pentru ca fundalul ferestrei e o culoare "cheie" pe care Windows o face
+    # transparenta (-transparentcolor). Lista se construieste o data si se refoloseste.
+    RAND_LISTA = 36       # inaltimea unui rand (buton 32 + 2x2 spatiu)
+    RANDURI_VIZIBILE = 8  # peste atatea randuri, lista se deruleaza
+
+    def _culoare_cheie(self):
+        """O culoare aproape identica cu CARD (marginile rotunjite se amesteca cu ea), dar
+        diferita de orice culoare din lista, ca doar colturile sa devina transparente."""
+        culoare = CARD[1 if ctk.get_appearance_mode() == "Dark" else 0].lstrip("#")
+        r, g, b = (int(culoare[i:i + 2], 16) for i in (0, 2, 4))
+        b = b - 1 if b > 0 else 1
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    def _construieste_lista(self, meniu, valori):
+        fereastra = tkinter.Toplevel(self)
+        fereastra.withdraw()
+        fereastra.overrideredirect(True)  # fara bara de titlu si margini
+        fereastra.transient(self)  # sta deasupra aplicatiei, dar nu si peste alte programe
+        cadru = ctk.CTkFrame(fereastra, fg_color=CARD, corner_radius=12, border_width=1, border_color=BORDER)
+        cadru.pack(fill="both", expand=True)
+        lista = ctk.CTkScrollableFrame(cadru, fg_color="transparent", corner_radius=0,
+                                       width=meniu.cget("width") - 24,
+                                       height=min(len(valori), self.RANDURI_VIZIBILE) * self.RAND_LISTA,
+                                       scrollbar_button_color=BORDER, scrollbar_button_hover_color=MUTED)
+        lista.pack(fill="both", expand=True, padx=6, pady=6)
+        lista.grid_columnconfigure(0, weight=1)
+        self._scrollbar_automat(lista)
+        butoane = {}
+        for i, valoare in enumerate(valori):
+            buton = ctk.CTkButton(lista, text=valoare, anchor="w", height=32, corner_radius=8,
+                                  fg_color="transparent", hover_color=FIELD_HOVER, text_color=TEXT,
+                                  font=self.f_normal, command=lambda v=valoare: self._alege_din_lista(meniu, v))
+            buton.grid(row=i, column=0, sticky="ew", pady=2)
+            butoane[valoare] = buton
+        meniu._lista = dict(fereastra=fereastra, cadru=cadru, lista=lista, butoane=butoane, valori=valori,
+                            selectat=None)
+        if not getattr(self, "_lista_legata", False):
+            # click oriunde in aplicatie: daca nu e in lista deschisa sau pe meniul ei, o inchidem
+            self.bind_all("<Button-1>", self._click_in_afara_listei, add="+")
+            # fereastra mutata, redimensionata sau minimizata
+            self.bind("<Configure>", lambda e: e.widget is self and self._inchide_lista(), add="+")
+            self.bind("<Unmap>", lambda e: self._inchide_lista(), add="+")
+            self._lista_legata = True
+
+    def _deschide_lista(self, meniu):
+        if getattr(self, "_meniu_deschis", None) is meniu:
+            self._inchide_lista()  # al doilea click pe meniu inchide lista
+            return
+        self._inchide_lista()  # lista celuilalt meniu, daca e deschisa
+        valori = list(meniu.cget("values"))
+        date = getattr(meniu, "_lista", None)
+        if date is None or date["valori"] != valori:
+            if date is not None:
+                date["fereastra"].destroy()
+            self._construieste_lista(meniu, valori)
+            date = meniu._lista
+        fereastra = date["fereastra"]
+
+        cheie = self._culoare_cheie()
+        fereastra.configure(bg=cheie)
+        fereastra.attributes("-transparentcolor", cheie)
+        date["cadru"].configure(bg_color=cheie)
+
+        # randul ales acum e evidentiat in culoarea de accent
+        curent = meniu.get()
+        if date["selectat"] in date["butoane"]:
+            date["butoane"][date["selectat"]].configure(fg_color="transparent", text_color=TEXT)
+        if curent in date["butoane"]:
+            date["butoane"][curent].configure(fg_color=ACCENT_SOFT, text_color=ACCENT)
+        date["selectat"] = curent
+
+        # sub meniu; daca nu incape pe ecran, deasupra lui
+        scalare = ctk.ScalingTracker.get_widget_scaling(self)
+        inaltime = round((min(len(valori), self.RANDURI_VIZIBILE) * self.RAND_LISTA + 14) * scalare)
+        x = meniu.winfo_rootx()
+        y = meniu.winfo_rooty() + meniu.winfo_height() + round(4 * scalare)
+        if y + inaltime > self.winfo_screenheight() - 40:
+            y = meniu.winfo_rooty() - inaltime - round(4 * scalare)
+        fereastra.geometry(f"+{x}+{y}")
+        fereastra.deiconify()
+        fereastra.lift()
+        self._meniu_deschis = meniu
+
+        # derulam lista ca randul ales sa se vada (la valute sunt ~160 de randuri)
+        if curent in valori and len(valori) > self.RANDURI_VIZIBILE:
+            date["lista"]._parent_canvas.yview_moveto(max(0, valori.index(curent) - 3) / len(valori))
+
+    def _inchide_lista(self):
+        meniu = getattr(self, "_meniu_deschis", None)
+        if meniu is None:
+            return False
+        meniu._lista["fereastra"].withdraw()
+        self._meniu_deschis = None
+        return True
+
+    def _click_in_afara_listei(self, event):
+        meniu = getattr(self, "_meniu_deschis", None)
+        if meniu is None:
+            return
+        tinta = str(event.widget)
+        if tinta.startswith(str(meniu._lista["fereastra"])) or tinta.startswith(str(meniu)):
+            return  # click in lista (alegere) sau pe meniu (il trateaza _deschide_lista)
+        self._inchide_lista()
+
+    def _alege_din_lista(self, meniu, valoare):
+        self._inchide_lista()
+        meniu.set(valoare)
+        if meniu._command is not None:
+            meniu._command(valoare)
+        self.entry_valoare.focus_set()
 
     def _construieste_in_lucru(self, parinte):
         view = ctk.CTkFrame(parinte, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER)
