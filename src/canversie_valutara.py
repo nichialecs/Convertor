@@ -10,9 +10,8 @@ try:
 except ImportError:
     from convert import Convert
 
-fisier_cache = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "data", "curs_valutar.json"
-)
+# cache-ul (ultimul curs descarcat) sta langa aplicatie: src/curs_valutar.json
+fisier_cache = os.path.join(os.path.dirname(os.path.abspath(__file__)), "curs_valutar.json")
 
 
 class ValutaConvert(Convert):
@@ -73,7 +72,7 @@ class ValutaConvert(Convert):
 
     def _seteaza_cursuri(self, coef_noi, sursa, data_curs, este_live):
         if not isinstance(coef_noi, dict):
-            raise ValueError("Cursurile trebuie sa fie furnizate sub forma unui dictionar.")
+            raise ValueError("Cursurile trebuie să fie furnizate sub forma unui dicționar.")
 
         coef_valid = {}
         for moneda, valoare in coef_noi.items():
@@ -87,7 +86,7 @@ class ValutaConvert(Convert):
 
         coef_valid["RON"] = 1.0
         if len(coef_valid) < 2:
-            raise ValueError("Nu exista suficiente cursuri valutare valide.")
+            raise ValueError("Nu există suficiente cursuri valutare valide.")
 
         self.coef = coef_valid
         self.unitati_valide = sorted(self.coef.keys())
@@ -274,10 +273,10 @@ class ValutaConvert(Convert):
         val_float = self.valid(val, din_norm, in_norm)
 
         if not math.isfinite(val_float):
-            raise ValueError("Suma trebuie sa fie un numar finit.")
+            raise ValueError("Suma trebuie să fie un număr finit.")
 
         if val_float < 0:
-            raise ValueError("Suma nu poate fi negativa.")
+            raise ValueError("Suma nu poate fi negativă.")
 
         in_ron = val_float * self.coef[din_norm]
         rez = in_ron / self.coef[in_norm]

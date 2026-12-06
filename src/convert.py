@@ -7,10 +7,10 @@ class Convert:
         try:
             val_float= float(val)
         except:
-            raise ValueError("Valoarea introdusa nu este un numar.")
+            raise ValueError("Valoarea introdusă nu este un număr.")
 
         if din_val not in self.unitati_valide or in_val not in self.unitati_valide:
-            raise ValueError(f"Unitati gresite.\nFoloseste ceva din: {self.unitati_valide}")
+            raise ValueError(f"Unități greșite.\nFolosește ceva din: {self.unitati_valide}")
 
         return val_float
 
@@ -35,7 +35,7 @@ class LungimeConvert(Convert):
         val_float= self.valid(val,din_val,in_val)
 
         if val_float <0:
-            raise ValueError("Lungimea nu poate fi negativa.")
+            raise ValueError("Lungimea nu poate fi negativă.")
 
         in_metri=val_float*self.coef[din_val]
         rez=in_metri/self.coef[in_val]
@@ -58,7 +58,7 @@ class MasaConvert(Convert):
         val_float= self.valid(val,din_val,in_val)
 
         if val_float <0:
-            raise ValueError("Masa nu poate fi negativa.")
+            raise ValueError("Masa nu poate fi negativă.")
 
         in_kg=val_float*self.coef[din_val]
         rez=in_kg/self.coef[in_val]
@@ -85,7 +85,7 @@ class TemperaturaConvert(Convert):
         #nu exista temperaturi sub zero absolut (0 K = -273.15 C = -459.67 F)
         #toleranta 1e-9 ca sa acceptam exact -459.67 F (din cauza erorilor de rotunjire)
         if celsius < -273.15 - 1e-9:
-            minim = {"C": "-273.15 C", "K": "0 K", "F": "-459.67 F"}[din_val]
+            minim = {"C": "-273.15 °C", "K": "0 K", "F": "-459.67 °F"}[din_val]
             raise ValueError(f"Temperatura nu poate fi sub zero absolut ({minim}).")
 
         #acum dam rezultatul cerut
@@ -154,7 +154,7 @@ class VitezaConvert(Convert):
         val_float= self.valid(val,din_val,in_val)
 
         if val_float <0:
-            raise ValueError("Viteza nu poate fi negativa.")
+            raise ValueError("Viteza nu poate fi negativă.")
 
         in_ms=val_float*self.coef[din_val]
         rez=in_ms/self.coef[in_val]

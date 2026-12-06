@@ -1,7 +1,8 @@
 import json
 import os
 
-fisier_favorite = "../data/favorites.json"
+# fisierul sta langa aplicatie (src/favorites.json), indiferent din ce folder e pornita
+fisier_favorite = os.path.join(os.path.dirname(os.path.abspath(__file__)), "favorites.json")
 
 def valid_folder():
     #ne asiguram ca folderul data exista inainte sa salvam, daca nu, creem acest folder

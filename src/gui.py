@@ -8,12 +8,15 @@ CATEGORII cu un obiect convertor care are `unitati_valide` si `converteste()`.
 import math
 import threading
 from datetime import datetime
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from tkinter import font as tkfont
 from tkinter import messagebox
 
 import customtkinter as ctk
 
+import favorites
 from canversie_valutara import ValutaConvert
 from convert import (LungimeConvert, MasaConvert, TemperaturaConvert, TimpConvert, VitezaConvert,
                      VolumConvert)
@@ -21,7 +24,7 @@ from istoric import Istoric
 
 DIR = Path(__file__).parent
 
-ctk.set_appearance_mode("Dark")
+ctk.set_appearance_mode("System")  # porneste pe tema din Windows (luminoasa / intunecata)
 ctk.set_default_color_theme(str(DIR / "gui_theme.json"))
 
 # ---------------------------------------------------------------- culori
@@ -44,12 +47,18 @@ SUCCESS = ("#1f9d55", "#4ade80")
 # ---------------------------------------------------------------- categorii
 # unitati: cod (cum il asteapta convert.py) -> (nume afisat, simbol)
 MAX_CARACTERE = 12  # lungimea maxima a valorii introduse
+# Sub aceasta latime a ferestrei, panoul de istoric se ascunde singur, altfel nu mai
+# ramane loc pentru campul valorii (meniul + bara laterala + istoricul au latime fixa).
+LATIME_CU_ISTORIC = 1100
+# Lista de favorite creste cu fiecare favorit pana la ~4 randuri, apoi se deruleaza.
+INALTIME_MAX_FAVORITE = 200
 
 # implicit: perechea de unitati selectata cand deschizi categoria (din -> in)
 # Ordinea unitatilor din meniuri e cea din `unitati_valide` din convert.py.
 # Optional: "primele" = unitatile puse primele in meniu, "grila" = unitatile afisate in
 # grila "In toate unitatile" (la valute ar fi altfel ~160 de casute), "zecimale" =
-# precizia cu care rotunjeste convertorul (implicit 3).
+# precizia cu care rotunjeste convertorul (implicit 3), "zecimale_fixe" = cate zecimale se
+# afiseaza mereu, si cand sunt zero (implicit: fara zerouri la coada).
 
 # Numele valutelor populare; restul valutelor (din API) apar doar cu codul lor (ex. "AED").
 NUME_VALUTE = {
@@ -98,6 +107,7 @@ CATEGORII = {
         "primele": ValutaConvert.VALUTE_POPULARE,
         "grila": ValutaConvert.VALUTE_POPULARE,
         "zecimale": 2,
+        "zecimale_fixe": 2,  # sumele de bani se afiseaza mereu cu 2 zecimale (534.90 RON)
     },
     "Volum": {
         "badge": "L",
@@ -133,13 +143,20 @@ CATEGORII = {
 }
 
 
-def formateaza(numar):
-    """1.500 -> '1.5', 2500.0 -> '2500', fara notatie stiintifica."""
+def formateaza(numar, zecimale_fixe=None):
+    """1.500 -> '1.5', 2500.0 -> '2500', 1.2e+17 -> '120000000000000000' (fara notatia cu e).
+
+    repr() da cele mai putine cifre care refac exact numarul, iar Decimal il scrie fara
+    exponent; asa nu apar cifre "de zgomot" la numerele foarte mari (ex. ...0000016).
+    """
     if numar is None:
         return "—"
-    if abs(numar) >= 1e9:  # numere foarte mari: notatie scurta (1.235e+11), ca sa incapa in casute
-        return f"{numar:.4g}"
-    text = f"{numar:.6f}".rstrip("0").rstrip(".")
+    if zecimale_fixe is not None:  # ex. bani: mereu 2 zecimale (534.90, nu 534.9)
+        text = format(Decimal(repr(round(float(numar), zecimale_fixe))), f".{zecimale_fixe}f")
+        return text.lstrip("-") if float(text) == 0 else text  # fara "-0.00"
+    text = format(Decimal(repr(round(float(numar), 6))), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
     return "0" if text in ("-0", "") else text
 
 
@@ -186,6 +203,9 @@ class ConverterGUI(ctk.CTk):
         self.f_normal = ctk.CTkFont(size=14)
         self.f_mic = ctk.CTkFont(size=12)
         self.f_eticheta = ctk.CTkFont(size=11, weight="bold")
+        # fonturile rezultatului si ale grilei se micsoreaza cand numarul nu incape
+        self.f_rezultat = ctk.CTkFont(size=30, weight="bold")
+        self.f_grila = ctk.CTkFont(size=14, weight="bold")
 
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
@@ -197,6 +217,7 @@ class ConverterGUI(ctk.CTk):
         self.bind("<Return>", lambda e: self.salveaza_in_istoric())
         self.bind("<KP_Enter>", lambda e: self.salveaza_in_istoric())
         self.bind("<Escape>", lambda e: self.var_valoare.set(""))
+        self.bind("<Configure>", self._la_redimensionare)
 
         self.selecteaza_categoria("Temperatură")
         self.actualizeaza_cursul()  # cursul valutar la zi se descarca in fundal
@@ -238,7 +259,8 @@ class ConverterGUI(ctk.CTk):
 
         self.switch_tema = ctk.CTkSwitch(bara, text="Mod întunecat", font=self.f_mic, text_color=MUTED,
                                          progress_color=ACCENT, command=self._schimba_tema)
-        self.switch_tema.select()
+        if ctk.get_appearance_mode() == "Dark":  # comutatorul arata tema cu care a pornit
+            self.switch_tema.select()
         self.switch_tema.grid(row=4 + len(CATEGORII), column=0, sticky="w", padx=22, pady=20)
 
     def _nav_item(self, parinte, nume):
@@ -328,11 +350,8 @@ class ConverterGUI(ctk.CTk):
         self.lbl_titlu.grid(row=0, column=0, sticky="w")
         self.lbl_descriere = ctk.CTkLabel(antet, text="", font=self.f_normal, text_color=MUTED, anchor="w")
         self.lbl_descriere.grid(row=1, column=0, sticky="w")
-        self.btn_istoric = ctk.CTkButton(antet, text="Ascunde istoricul", width=150, height=36,
-                                         fg_color=CARD, hover_color=FIELD_HOVER, text_color=TEXT,
-                                         border_width=1, border_color=BORDER,
-                                         font=self.f_normal, command=self.comuta_istoric)
-        self.btn_istoric.grid(row=0, column=1, rowspan=2, sticky="e")
+        comutatoare = ctk.CTkFrame(antet, fg_color="transparent")
+        comutatoare.grid(row=0, column=1, rowspan=2, sticky="e")
 
         # pagina se poate derula (scroll) daca fereastra e prea mica pentru continut
         self.pagina = ctk.CTkScrollableFrame(zona, fg_color="transparent", corner_radius=0,
@@ -340,9 +359,20 @@ class ConverterGUI(ctk.CTk):
                                              scrollbar_button_hover_color=MUTED)
         self.pagina.grid(row=1, column=0, sticky="nsew")
         self.pagina.grid_columnconfigure(0, weight=1)
+        self._scrollbar_automat(self.pagina)
 
         self.view_convertor = self._construieste_convertor(self.pagina)
         self.view_in_lucru = self._construieste_in_lucru(self.pagina)
+
+        # Doua butoane mici care arata / ascund sectiunile din panoul din dreapta.
+        # Se creeaza DUPA card: pe Windows, daca "★" e desenat inaintea lui "⏎" (de pe
+        # butonul Salveaza), tkinter alege alt font pentru "⏎" si apare un dreptunghi.
+        self.btn_sectiune = {}
+        for i, (nume, text) in enumerate((("favorite", "★  Favorite"), ("istoric", "⧗  Istoric"))):
+            btn = ctk.CTkButton(comutatoare, text=text, width=0, height=40, corner_radius=10, border_width=1,
+                                font=self.f_normal, command=lambda n=nume: self.comuta_sectiune(n))
+            btn.grid(row=0, column=i, padx=(0 if i == 0 else 8, 0))
+            self.btn_sectiune[nume] = btn
 
     def _construieste_convertor(self, parinte):
         view = ctk.CTkFrame(parinte, fg_color="transparent")
@@ -400,8 +430,10 @@ class ConverterGUI(ctk.CTk):
         cutie.grid_propagate(False)
         cutie.grid_columnconfigure(0, weight=1)
         cutie.grid_rowconfigure(0, weight=1)
-        self.lbl_rezultat = ctk.CTkLabel(cutie, text="—", font=self.f_mare, text_color=ACCENT, anchor="w")
+        self.lbl_rezultat = ctk.CTkLabel(cutie, text="—", font=self.f_rezultat, text_color=ACCENT, anchor="w")
         self.lbl_rezultat.grid(row=0, column=0, sticky="ew", padx=14)
+        self.cutie_rezultat = cutie
+        cutie.bind("<Configure>", lambda e: self._potriveste_fonturi())
         self.menu_in = self._meniu_unitati(card)
         self.menu_in.grid(row=4, column=1, padx=(0, 24))
 
@@ -416,14 +448,16 @@ class ConverterGUI(ctk.CTk):
                                           fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color=ON_ACCENT,
                                           font=self.f_bold, command=self.salveaza_in_istoric)
         self.btn_salveaza.pack(side="left")
-        ctk.CTkButton(actiuni, text="Copiază rezultatul", height=40, corner_radius=10, fg_color=FIELD,
-                      hover_color=FIELD_HOVER, text_color=TEXT, font=self.f_normal,
-                      command=self.copiaza_rezultat).pack(side="left", padx=10)
-        # Locul pentru extensia "Favorite" (Nechitescu Alexandru / Holbea Gabriela):
-        # se leaga command=... la functia care salveaza perechea de unitati curenta.
-        ctk.CTkButton(actiuni, text="☆  Favorite", height=40, corner_radius=10, fg_color="transparent",
-                      border_width=1, border_color=BORDER, text_color=MUTED, hover_color=FIELD,
-                      font=self.f_normal, state="disabled").pack(side="left")
+        # "Salveaza" e actiunea principala (plin, accent); celelalte doua au acelasi stil secundar
+        secundar = dict(height=40, corner_radius=10, border_width=0, fg_color=FIELD, hover_color=FIELD_HOVER,
+                        text_color=TEXT, font=self.f_normal)
+        ctk.CTkButton(actiuni, text="Copiază rezultatul", command=self.copiaza_rezultat, **secundar) \
+            .pack(side="left", padx=10)
+        # Favorite: salveaza perechea de unitati curenta (extensia lui Nechitescu Alexandru /
+        # Holbea Gabriela, favorites.py). Al doilea click o scoate din favorite.
+        self.btn_favorit = ctk.CTkButton(actiuni, text="☆  Favorit", width=120, command=self.comuta_favorit,
+                                         **secundar)
+        self.btn_favorit.pack(side="left")
 
         # --- toate unitatile
         self.lbl_toate = ctk.CTkLabel(view, text="ÎN TOATE UNITĂȚILE", font=self.f_eticheta, text_color=MUTED,
@@ -432,8 +466,46 @@ class ConverterGUI(ctk.CTk):
         self.grila_unitati = ctk.CTkFrame(view, fg_color="transparent")
         self.grila_unitati.grid(row=3, column=0, sticky="ew")
         self.grila_unitati.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="col")
+        self.grila_unitati.bind("<Configure>", lambda e: self._potriveste_fonturi())
         self.celule_unitati = {}
         return view
+
+    def _scrollbar_automat(self, cadru):
+        """Bara de derulare a unui CTkScrollableFrame apare doar cand continutul nu incape."""
+        canvas = cadru._parent_canvas
+
+        def verifica():
+            zona = canvas.bbox("all")
+            if zona is None or zona[3] - zona[1] <= canvas.winfo_height():
+                cadru._scrollbar.grid_remove()
+                canvas.yview_moveto(0)
+            else:
+                cadru._scrollbar.grid()
+
+        cadru.bind("<Configure>", lambda e: self.after_idle(verifica), add="+")
+        canvas.bind("<Configure>", lambda e: self.after_idle(verifica), add="+")
+
+    def _sageata_meniu(self, meniu):
+        """Inlocuieste sageata meniului cu o linie desenata (cea din fontul customtkinter
+        iese deformata la marimea asta). Se redeseneaza odata cu meniul (resize, schimbare tema)."""
+        deseneaza_original = meniu._draw
+
+        def deseneaza(no_color_updates=False):
+            deseneaza_original(no_color_updates)
+            c = meniu._canvas
+            c.itemconfigure("dropdown_arrow", state="hidden")
+            s = meniu._apply_widget_scaling
+            x = s(meniu._current_width - meniu._current_height / 2)
+            y = s(meniu._current_height / 2)
+            l, h = s(5), s(3)  # jumatate din latimea sagetii, jumatate din inaltime
+            if not c.find_withtag("sageata"):
+                c.create_line(0, 0, 0, 0, tags="sageata", capstyle="round", joinstyle="round")
+            c.coords("sageata", x - l, y - h, x, y + h, x + l, y - h)
+            c.itemconfigure("sageata", width=max(1, s(2)), fill=meniu._apply_appearance_mode(MUTED))
+            c.tag_raise("sageata")
+
+        meniu._draw = deseneaza
+        deseneaza()
 
     def _lungime_ok(self, text_nou):
         """Apelata de tkinter la fiecare tasta/lipire: refuza textul daca devine prea lung."""
@@ -444,10 +516,12 @@ class ConverterGUI(ctk.CTk):
         return False
 
     def _meniu_unitati(self, parinte):
-        return ctk.CTkOptionMenu(parinte, values=["—"], width=220, height=60, corner_radius=12,
-                                 fg_color=FIELD, button_color=FIELD, button_hover_color=FIELD_HOVER,
-                                 text_color=TEXT, font=self.f_bold, dropdown_font=self.f_normal,
-                                 dynamic_resizing=False, command=lambda _: self.recalculeaza())
+        meniu = ctk.CTkOptionMenu(parinte, values=["—"], width=220, height=60, corner_radius=12,
+                                  fg_color=FIELD, button_color=FIELD, button_hover_color=FIELD_HOVER,
+                                  text_color=TEXT, font=self.f_bold, dropdown_font=self.f_normal,
+                                  dynamic_resizing=False, command=lambda _: self.recalculeaza())
+        self._sageata_meniu(meniu)
+        return meniu
 
     def _construieste_in_lucru(self, parinte):
         view = ctk.CTkFrame(parinte, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER)
@@ -464,14 +538,33 @@ class ConverterGUI(ctk.CTk):
 
     # ============================================================ istoric (panou)
     def _construieste_istoric(self):
+        """Panoul din dreapta: Favorite (sus) si Istoric (jos, se deruleaza)."""
         self.panou_istoric = ctk.CTkFrame(self, fg_color=SIDEBAR, corner_radius=0, width=310)
         self.panou_istoric.grid(row=0, column=2, sticky="nse")
         self.panou_istoric.grid_propagate(False)
         self.panou_istoric.grid_columnconfigure(0, weight=1)
-        self.panou_istoric.grid_rowconfigure(1, weight=1)
 
+        # --- favorite (lista se deruleaza cand sunt multe, ca sa ramana loc si pentru istoric)
+        self.antet_fav = ctk.CTkFrame(self.panou_istoric, fg_color="transparent")
+        self.antet_fav.grid(row=0, column=0, sticky="ew", padx=18, pady=(26, 8))
+        ctk.CTkLabel(self.antet_fav, text="Favorite", font=ctk.CTkFont(size=20, weight="bold"), text_color=TEXT,
+                     anchor="w").grid(row=0, column=0, sticky="w")
+        self.lista_favorite = ctk.CTkScrollableFrame(self.panou_istoric, fg_color="transparent", height=40,
+                                                     scrollbar_button_color=BORDER,
+                                                     scrollbar_button_hover_color=MUTED)
+        self.lista_favorite.grid(row=1, column=0, sticky="nsew", padx=8)
+        self.lista_favorite.grid_columnconfigure(0, weight=1)
+        self._scrollbar_automat(self.lista_favorite)
+        # cadrul interior isi schimba inaltimea cand se adauga / sterg favorite
+        self.lista_favorite.bind("<Configure>", lambda e: self._inaltime_favorite(), add="+")
+
+        self.separator_panou = ctk.CTkFrame(self.panou_istoric, height=1, fg_color=BORDER)
+        self.separator_panou.grid(row=2, column=0, sticky="ew", padx=18, pady=(16, 0))
+
+        # --- istoric
         antet = ctk.CTkFrame(self.panou_istoric, fg_color="transparent")
-        antet.grid(row=0, column=0, sticky="ew", padx=18, pady=(26, 10))
+        antet.grid(row=3, column=0, sticky="ew", padx=18, pady=(16, 10))
+        self.antet_istoric = antet
         antet.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(antet, text="Istoric", font=ctk.CTkFont(size=20, weight="bold"), text_color=TEXT,
                      anchor="w").grid(row=0, column=0, sticky="w")
@@ -483,14 +576,19 @@ class ConverterGUI(ctk.CTk):
         self.btn_sterge.grid(row=0, column=1, rowspan=2, sticky="e")
 
         self.lista_istoric = ctk.CTkScrollableFrame(self.panou_istoric, fg_color="transparent")
-        self.lista_istoric.grid(row=1, column=0, sticky="nsew", padx=8, pady=(0, 12))
+        self.lista_istoric.grid(row=4, column=0, sticky="nsew", padx=8, pady=(0, 12))
         self.lista_istoric.grid_columnconfigure(0, weight=1)
+        self._scrollbar_automat(self.lista_istoric)
 
         self.lbl_istoric_gol = ctk.CTkLabel(self.lista_istoric, text="Nicio conversie salvată încă.\n\n"
                                             "Apasă Enter după o conversie\npentru a o salva aici.",
                                             font=self.f_mic, text_color=MUTED, justify="center")
-        self.istoric_vizibil = True
+        # ce sectiuni a ales utilizatorul sa vada; in fereastra ingusta panoul e ascuns oricum
+        self.sectiuni = {"favorite": True, "istoric": True}
+        self._ingusta = None  # ultima stare (fereastra sub LATIME_CU_ISTORIC), ca sa nu refacem la fiecare resize
+        self._reconstruieste_favorite()
         self._reconstruieste_istoric()
+        self._aplica_panou()
 
     def _element_istoric(self, intrare):
         cat = CATEGORII.get(intrare["categorie"], {})
@@ -501,7 +599,7 @@ class ConverterGUI(ctk.CTk):
                             border_color=BORDER)
         item.grid_columnconfigure(0, weight=1)
         sus = f"{formateaza(float(intrare['valoare']))} {simbol(intrare['din'])}  →  " \
-              f"{formateaza(intrare['rezultat'])} {simbol(intrare['in'])}"
+              f"{formateaza(intrare['rezultat'], cat.get('zecimale_fixe'))} {simbol(intrare['in'])}"
         ctk.CTkLabel(item, text=sus, font=self.f_bold, text_color=TEXT, anchor="w", justify="left",
                      wraplength=240, cursor="hand2") \
             .grid(row=0, column=0, sticky="ew", padx=12, pady=(9, 0))
@@ -531,14 +629,169 @@ class ConverterGUI(ctk.CTk):
         self.lbl_nr_istoric.configure(text="gol" if n == 0 else f"{n} conversi{'e' if n == 1 else 'i'}")
         self.btn_sterge.configure(state="normal" if n else "disabled")
 
-    def comuta_istoric(self):
-        if self.istoric_vizibil:
-            self.panou_istoric.grid_remove()
-            self.btn_istoric.configure(text="Arată istoricul")
+    def _latime_logica(self):
+        """Latimea ferestrei in unitatile din cod (fara scalarea din Windows)."""
+        return self.winfo_width() / ctk.ScalingTracker.get_window_scaling(self)
+
+    def _fereastra_ingusta(self):
+        latime = self._latime_logica()
+        return 1 < latime < LATIME_CU_ISTORIC  # 1 = fereastra inca neafisata (la pornire)
+
+    def _aplica_panou(self):
+        """Arata/ascunde panoul si sectiunile lui dupa self.sectiuni si latimea ferestrei."""
+        fav, ist = self.sectiuni["favorite"], self.sectiuni["istoric"]
+        ingusta = self._fereastra_ingusta()
+        self._ingusta = ingusta
+
+        for w in (self.antet_fav, self.lista_favorite):
+            w.grid() if fav else w.grid_remove()
+        if ist:  # (grid_configure ar re-afisa un widget ascuns, de aceea doar cand e vizibil)
+            self.antet_istoric.grid_configure(pady=(16 if fav else 26, 10))
+        for w in (self.antet_istoric, self.lista_istoric):
+            w.grid() if ist else w.grid_remove()
+        self.separator_panou.grid() if fav and ist else self.separator_panou.grid_remove()
+        # istoricul ia inaltimea ramasa; daca e ascuns, o iau favoritele
+        self.panou_istoric.grid_rowconfigure(1, weight=0 if ist else 1)
+        self.panou_istoric.grid_rowconfigure(4, weight=1 if ist else 0)
+
+        panou_vizibil = (fav or ist) and not ingusta
+        self.panou_istoric.grid() if panou_vizibil else self.panou_istoric.grid_remove()
+        for nume, btn in self.btn_sectiune.items():
+            activ = panou_vizibil and self.sectiuni[nume]
+            btn.configure(fg_color=ACCENT_SOFT if activ else CARD, hover_color=ACCENT_SOFT if activ else FIELD_HOVER,
+                          text_color=ACCENT if activ else MUTED, border_color=ACCENT if activ else BORDER)
+
+    def comuta_sectiune(self, nume):
+        """Butoanele ★ / ⧗ din antet: arata sau ascund favoritele / istoricul."""
+        if self._fereastra_ingusta():
+            # panoul nu incape: largim fereastra si aratam sectiunea apasata
+            # (panoul apare din _la_redimensionare, cand fereastra chiar a trecut pragul)
+            self.sectiuni[nume] = True
+            scalare = ctk.ScalingTracker.get_window_scaling(self)
+            self.geometry(f"{LATIME_CU_ISTORIC}x{int(self.winfo_height() / scalare)}")
+            return
+        self.sectiuni[nume] = not self.sectiuni[nume]
+        self._aplica_panou()
+
+    def _arata_sectiunea(self, nume):
+        """Deschide sectiunea dupa o salvare, doar daca fereastra e destul de lata."""
+        if not self.sectiuni[nume] and not self._fereastra_ingusta():
+            self.sectiuni[nume] = True
+            self._aplica_panou()
+
+    # ============================================================ favorite
+    @staticmethod
+    def _citeste_favorite():
+        """Favoritele din favorites.py ({nume: {categorie, din, in}}); {} daca fisierul e stricat."""
+        try:
+            return favorites.citeste()
+        except (OSError, ValueError):
+            return {}
+
+    def _favorit_curent(self):
+        """Numele favoritului pentru perechea de unitati afisata acum, sau None."""
+        if self.categorie is None or CATEGORII[self.categorie]["convertor"] is None:
+            return None
+        din_u, in_u = self._cod(self.menu_din.get()), self._cod(self.menu_in.get())
+        for nume, fav in self._citeste_favorite().items():
+            if (fav.get("categorie"), fav.get("din"), fav.get("in")) == (self.categorie, din_u, in_u):
+                return nume
+        return None
+
+    def comuta_favorit(self):
+        """Butonul din card: adauga perechea curenta la favorite sau o scoate, daca era deja."""
+        nume = self._favorit_curent()
+        try:
+            if nume is not None:
+                favorites.sterge_favorit(nume)
+                self.arata_stare("Scos din favorite.", MUTED)
+            else:
+                din_u, in_u = self._cod(self.menu_din.get()), self._cod(self.menu_in.get())
+                favorites.adauga_favorit(f"{self.categorie}: {din_u} → {in_u}", self.categorie, din_u, in_u)
+                self.arata_stare("★  Adăugat la favorite", SUCCESS)
+                self._arata_sectiunea("favorite")
+        except OSError:
+            self.arata_stare("Favoritele nu au putut fi salvate pe disc.", ERROR)
+        self._reconstruieste_favorite()
+
+    def _sterge_favorit(self, nume):
+        try:
+            favorites.sterge_favorit(nume)
+        except OSError:
+            self.arata_stare("Favoritele nu au putut fi salvate pe disc.", ERROR)
+        self._reconstruieste_favorite()
+
+    def aplica_favorit(self, fav):
+        """Deschide categoria favoritului cu perechea lui de unitati (valoarea introdusa ramane)."""
+        if fav.get("categorie") not in CATEGORII:
+            return
+        self.selecteaza_categoria(fav["categorie"])
+        valide = CATEGORII[self.categorie]["convertor"].unitati_valide
+        if fav.get("din") in valide and fav.get("in") in valide:
+            self.menu_din.set(self._eticheta(fav["din"]))
+            self.menu_in.set(self._eticheta(fav["in"]))
+        self.recalculeaza()
+        self.entry_valoare.focus_set()
+
+    def _element_favorit(self, nume, fav):
+        unitati = CATEGORII.get(fav.get("categorie"), {}).get("unitati", {})
+        simbol = lambda cod: unitati.get(cod, (cod, cod))[1]
+
+        item = ctk.CTkFrame(self.lista_favorite, fg_color=CARD, corner_radius=10, border_width=1,
+                            border_color=BORDER)
+        item.grid_columnconfigure(1, weight=1)
+        pereche = ctk.CTkLabel(item, text=f"{simbol(fav.get('din'))}  →  {simbol(fav.get('in'))}",
+                               font=self.f_bold, text_color=TEXT, anchor="w", cursor="hand2")
+        pereche.grid(row=0, column=0, sticky="w", padx=(12, 8), pady=8)
+        categorie = ctk.CTkLabel(item, text=str(fav.get("categorie", "")), font=self.f_mic, text_color=MUTED,
+                                 anchor="w", cursor="hand2")
+        categorie.grid(row=0, column=1, sticky="ew")
+        ctk.CTkButton(item, text="✕", width=28, height=28, corner_radius=8, fg_color="transparent",
+                      hover_color=FIELD, text_color=MUTED, font=self.f_mic,
+                      command=lambda: self._sterge_favorit(nume)).grid(row=0, column=2, padx=(0, 6))
+
+        for w in (item, pereche, categorie):
+            w.bind("<Button-1>", lambda e: self.aplica_favorit(fav))
+            w.bind("<Enter>", lambda e: item.configure(border_color=ACCENT))
+            w.bind("<Leave>", lambda e: item.configure(border_color=BORDER))
+        return item
+
+    def _reconstruieste_favorite(self):
+        for w in self.lista_favorite.winfo_children():
+            w.destroy()
+        favorite = self._citeste_favorite()
+        if not favorite:
+            ctk.CTkLabel(self.lista_favorite, text="Apasă ☆ Favorit ca să salvezi perechea\nde unități "
+                                                   "pe care o folosești des.",
+                         font=self.f_mic, text_color=MUTED, justify="left", anchor="w") \
+                .grid(row=0, column=0, sticky="w", padx=6)
+        for i, (nume, fav) in enumerate(favorite.items()):
+            self._element_favorit(nume, fav).grid(row=i, column=0, sticky="ew", padx=4, pady=3)
+        # inaltimea listei se potriveste in _inaltime_favorite, cand tkinter a asezat randurile noi
+        self._actualizeaza_btn_favorit()
+
+    def _inaltime_favorite(self):
+        """Inaltimea listei = cat continutul, dar cel mult INALTIME_MAX_FAVORITE (apoi se deruleaza)."""
+        continut = self.lista_favorite.winfo_reqheight() / ctk.ScalingTracker.get_widget_scaling(self)
+        inaltime = round(min(continut, INALTIME_MAX_FAVORITE))
+        if self.lista_favorite.cget("height") != inaltime:
+            self.lista_favorite.configure(height=inaltime)
+
+    def _actualizeaza_btn_favorit(self):
+        if not hasattr(self, "btn_favorit"):
+            return
+        # acelasi buton secundar; cand perechea e in favorite primeste doar culoarea de accent
+        if self._favorit_curent() is not None:
+            self.btn_favorit.configure(text="★  Favorit", text_color=ACCENT, fg_color=ACCENT_SOFT,
+                                       hover_color=ACCENT_SOFT)
         else:
-            self.panou_istoric.grid()
-            self.btn_istoric.configure(text="Ascunde istoricul")
-        self.istoric_vizibil = not self.istoric_vizibil
+            self.btn_favorit.configure(text="☆  Favorit", text_color=TEXT, fg_color=FIELD, hover_color=FIELD_HOVER)
+
+    def _la_redimensionare(self, event):
+        if event.widget is not self:  # evenimentul vine si de la fiecare widget din fereastra
+            return
+        if self._fereastra_ingusta() != self._ingusta:  # a trecut pragul: ascundem / aratam panoul
+            self._aplica_panou()
 
     def sterge_istoric(self):
         if not self.istoric.intrari:
@@ -558,8 +811,7 @@ class ConverterGUI(ctk.CTk):
             self.arata_stare("Conversia este deja salvată.", MUTED)
             return
         self._reconstruieste_istoric()
-        if not self.istoric_vizibil:
-            self.comuta_istoric()
+        self._arata_sectiunea("istoric")  # in fereastra ingusta ramane ascuns (ar acoperi campul valorii)
         self.arata_stare("✓  Salvat în istoric", SUCCESS)
 
     def restaureaza(self, intrare):
@@ -710,7 +962,7 @@ class ConverterGUI(ctk.CTk):
         nume = ctk.CTkLabel(celula, text=CATEGORII[self.categorie]["unitati"].get(cod, (cod,))[0],
                             font=self.f_mic, text_color=MUTED, anchor="w", height=18, cursor="hand2")
         nume.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
-        valoare = ctk.CTkLabel(celula, text="—", font=self.f_bold, text_color=TEXT, anchor="w", height=22,
+        valoare = ctk.CTkLabel(celula, text="—", font=self.f_grila, text_color=TEXT, anchor="w", height=22,
                                cursor="hand2")
         valoare.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 8))
 
@@ -733,6 +985,7 @@ class ConverterGUI(ctk.CTk):
         din_u = self._cod(self.menu_din.get())
         in_u = self._cod(self.menu_in.get())
         self.ultima_conversie = None
+        self._actualizeaza_btn_favorit()  # ★ daca perechea curenta e deja in favorite
 
         for cod, (celula, lbl) in self.celule_unitati.items():
             selectat = cod == in_u
@@ -743,6 +996,7 @@ class ConverterGUI(ctk.CTk):
 
         if not text:
             self.lbl_rezultat.configure(text="—")
+            self._potriveste_fonturi()
             self.arata_stare("Introdu o valoare de convertit.", MUTED, permanent=True)
             return
 
@@ -752,12 +1006,14 @@ class ConverterGUI(ctk.CTk):
                 raise ValueError("Introdu un număr finit.")
         except ValueError as e:
             self.lbl_rezultat.configure(text="—")
+            self._potriveste_fonturi()
             self.arata_stare(str(e), ERROR, permanent=True)
             self.entry_valoare.configure(border_color=ERROR)
             return
 
         self.entry_valoare.configure(border_color=ACCENT if self.focus_get() is not None else FIELD)
-        self.lbl_rezultat.configure(text=f"{formateaza(rezultat)} {self._simbol(in_u)}")
+        # doar numarul: unitatea se vede in meniul de alaturi
+        self.lbl_rezultat.configure(text=formateaza(rezultat, cat.get("zecimale_fixe")))
         self.ultima_conversie = (text, din_u, in_u, rezultat)
 
         if rezultat == 0 and float(text) != 0:
@@ -772,9 +1028,43 @@ class ConverterGUI(ctk.CTk):
 
         for cod, (_, lbl) in self.celule_unitati.items():
             try:
-                lbl.configure(text=f"{formateaza(convertor.converteste(text, din_u, cod))} {self._simbol(cod)}")
+                lbl.configure(text=f"{formateaza(convertor.converteste(text, din_u, cod), cat.get('zecimale_fixe'))}"
+                                   f" {self._simbol(cod)}")
             except ValueError:
                 pass
+        self._potriveste_fonturi()
+
+    @staticmethod
+    def _marime_care_incape(font, texte, latime_px, maxim, minim, scalare):
+        """Cea mai mare marime de font (intre minim si maxim) la care toate textele incap."""
+        proba = tkfont.Font(family=font.cget("family"), weight=font.cget("weight"))
+        for marime in range(maxim, minim - 1, -1):
+            proba.configure(size=-round(marime * scalare))
+            if all(proba.measure(t) <= latime_px for t in texte):
+                return marime
+        return minim
+
+    def _potriveste_fonturi(self):
+        """Micsoreaza rezultatul si valorile din grila daca numerele nu incap in casute."""
+        if not hasattr(self, "lbl_rezultat"):
+            return
+        scalare = ctk.ScalingTracker.get_widget_scaling(self)
+        latime = self.cutie_rezultat.winfo_width() - round(28 * scalare)  # minus padx=14 stanga+dreapta
+        if latime > 1:
+            marime = self._marime_care_incape(self.f_rezultat, [self.lbl_rezultat.cget("text")], latime,
+                                              30, 14, scalare)
+            if self.f_rezultat.cget("size") != marime:
+                self.f_rezultat.configure(size=marime)
+        celule = list(self.celule_unitati.values())
+        if celule:
+            # latimea unei celule din latimea grilei (celulele noi nu au inca latimea lor reala):
+            # 4 coloane egale, 8 px intre ele, minus padx=12 stanga+dreapta in celula
+            latime = (self.grila_unitati.winfo_width() - round(3 * 8 * scalare)) / 4 - round(24 * scalare)
+            if latime > 1:
+                marime = self._marime_care_incape(self.f_grila, [lbl.cget("text") for _, lbl in celule],
+                                                  latime, 14, 9, scalare)
+                if self.f_grila.cget("size") != marime:
+                    self.f_grila.configure(size=marime)
 
     def inverseaza(self):
         if CATEGORII[self.categorie]["convertor"] is None:
@@ -789,7 +1079,7 @@ class ConverterGUI(ctk.CTk):
             self.arata_stare("Nu există niciun rezultat de copiat.", ERROR)
             return
         self.clipboard_clear()
-        self.clipboard_append(formateaza(self.ultima_conversie[3]))
+        self.clipboard_append(formateaza(self.ultima_conversie[3], CATEGORII[self.categorie].get("zecimale_fixe")))
         self.arata_stare("✓  Rezultat copiat în clipboard", SUCCESS)
 
     def arata_stare(self, text, culoare=MUTED, permanent=False):

@@ -221,6 +221,8 @@ __marimo__/
 
 # Istoricul local al conversiilor (generat de aplicatie)
 src/istoric.json
+# Favoritele locale (generate de aplicatie)
+src/favorites.json
 
 # Setarile PyCharm (specifice fiecarui calculator)
 .idea/
